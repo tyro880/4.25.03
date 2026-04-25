@@ -149,26 +149,27 @@ class DetailPanel(QWidget):
         super().__init__(parent)
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(400, 500)
+        self.setMinimumWidth(400)
         
+        self.process_rows = []
         self._init_ui()
     
     def _init_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 15, 20, 15)
-        layout.setSpacing(8)
+        self.main_layout = QVBoxLayout(self)
+        self.main_layout.setContentsMargins(20, 15, 20, 15)
+        self.main_layout.setSpacing(8)
         
         title_label = QLabel("进程网速排行")
-        title_font = QFont("微软雅黑", 16, QFont.Bold)
+        title_font = QFont("微软雅黑", 18, QFont.Bold)
         title_label.setFont(title_font)
         title_label.setStyleSheet("color: #ffffff;")
         title_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(title_label)
+        self.main_layout.addWidget(title_label)
         
         separator1 = QLabel("─" * 50)
         separator1.setStyleSheet("color: #3498db;")
         separator1.setAlignment(Qt.AlignCenter)
-        layout.addWidget(separator1)
+        self.main_layout.addWidget(separator1)
         
         header_layout = QHBoxLayout()
         
@@ -190,28 +191,34 @@ class DetailPanel(QWidget):
         header_layout.addWidget(upload_title, 2)
         header_layout.addWidget(download_title, 2)
         
-        layout.addLayout(header_layout)
+        self.main_layout.addLayout(header_layout)
         
         separator2 = QLabel("─" * 50)
         separator2.setStyleSheet("color: #404050;")
         separator2.setAlignment(Qt.AlignCenter)
-        layout.addWidget(separator2)
+        self.main_layout.addWidget(separator2)
         
-        self.process_widgets = []
+        self.rows_container = QVBoxLayout()
+        self.rows_container.setSpacing(5)
+        self.main_layout.addLayout(self.rows_container)
+        
         for i in range(15):
-            row_layout = QHBoxLayout()
+            row_frame = QFrame()
+            row_layout = QHBoxLayout(row_frame)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(5)
             
-            name_label = QLabel("--")
+            name_label = QLabel("")
             name_label.setFont(QFont("微软雅黑", 11))
             name_label.setStyleSheet("color: #cccccc;")
             name_label.setMaximumWidth(180)
             
-            upload_label = QLabel("--")
+            upload_label = QLabel("")
             upload_label.setFont(QFont("微软雅黑", 11))
             upload_label.setStyleSheet("color: #4ecca3;")
             upload_label.setAlignment(Qt.AlignCenter)
             
-            download_label = QLabel("--")
+            download_label = QLabel("")
             download_label.setFont(QFont("微软雅黑", 11))
             download_label.setStyleSheet("color: #3498db;")
             download_label.setAlignment(Qt.AlignCenter)
@@ -220,15 +227,17 @@ class DetailPanel(QWidget):
             row_layout.addWidget(upload_label, 2)
             row_layout.addWidget(download_label, 2)
             
-            layout.addLayout(row_layout)
+            self.rows_container.addWidget(row_frame)
             
-            self.process_widgets.append({
+            self.process_rows.append({
+                'frame': row_frame,
                 'name': name_label,
                 'upload': upload_label,
                 'download': download_label
             })
+            row_frame.hide()
         
-        layout.addStretch()
+        self.main_layout.addStretch()
     
     def _format_speed(self, bytes_per_sec):
         """格式化网速，保留两位小数"""
@@ -241,24 +250,35 @@ class DetailPanel(QWidget):
     
     def update_details(self, processes):
         """更新详细信息"""
-        for i, widgets in enumerate(self.process_widgets):
-            if i < len(processes):
-                proc = processes[i]
+        filtered_processes = []
+        for proc in processes:
+            if proc['upload_speed'] > 0 or proc['download_speed'] > 0:
+                filtered_processes.append(proc)
+        
+        for i, row in enumerate(self.process_rows):
+            if i < len(filtered_processes):
+                proc = filtered_processes[i]
                 
                 name = proc['name']
                 if len(name) > 14:
                     name = name[:12] + "..."
-                widgets['name'].setText(name)
+                row['name'].setText(name)
                 
                 upload_str = self._format_speed(proc['upload_speed'])
-                widgets['upload'].setText(f"▲{upload_str}")
+                row['upload'].setText(f"▲{upload_str}")
                 
                 download_str = self._format_speed(proc['download_speed'])
-                widgets['download'].setText(f"▼{download_str}")
+                row['download'].setText(f"▼{download_str}")
+                
+                row['frame'].show()
             else:
-                widgets['name'].setText("--")
-                widgets['upload'].setText("--")
-                widgets['download'].setText("--")
+                row['frame'].hide()
+        
+        visible_count = min(len(filtered_processes), 15)
+        row_height = 25
+        base_height = 140
+        total_height = base_height + visible_count * row_height
+        self.setFixedSize(400, max(total_height, 200))
     
     def show_at(self, pos):
         """在指定位置显示面板"""
@@ -270,16 +290,16 @@ class DetailPanel(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         
-        brush = QBrush(QColor(26, 26, 46, 230))
+        brush = QBrush(QColor("#0f172a"))
         painter.setBrush(brush)
         painter.setPen(Qt.NoPen)
         
         rect = self.rect().adjusted(1, 1, -1, -1)
-        painter.drawRoundedRect(rect, 12, 12)
+        painter.drawRoundedRect(rect, 8, 8)
         
-        pen = QPen(QColor(52, 152, 219, 150), 1)
+        pen = QPen(QColor("#00d4aa"), 1)
         painter.setPen(pen)
-        painter.drawRoundedRect(rect, 12, 12)
+        painter.drawRoundedRect(rect, 8, 8)
 
 
 class NetMonitorWidget(QWidget):
@@ -310,44 +330,32 @@ class NetMonitorWidget(QWidget):
     
     def _init_ui(self):
         """初始化UI"""
-        self.setFixedSize(320, 140)
+        self.setFixedSize(360, 160)
         self.setAttribute(Qt.WA_TranslucentBackground)
         
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(15, 15, 15, 15)
-        main_layout.setSpacing(10)
-        
-        speed_layout = QHBoxLayout()
+        main_layout.setContentsMargins(20, 15, 20, 15)
+        main_layout.setSpacing(5)
         
         self.upload_label = QLabel("▲ 上传  0.00 KB/s")
-        upload_font = QFont("微软雅黑", 14)
+        upload_font = QFont("微软雅黑", 16)
         self.upload_label.setFont(upload_font)
         self.upload_label.setStyleSheet("color: #4ecca3;")
         self.upload_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        main_layout.addWidget(self.upload_label)
         
         self.download_label = QLabel("▼ 下载  0.00 KB/s")
-        download_font = QFont("微软雅黑", 14)
+        download_font = QFont("微软雅黑", 16)
         self.download_label.setFont(download_font)
         self.download_label.setStyleSheet("color: #3498db;")
-        self.download_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        
-        speed_layout.addWidget(self.upload_label)
-        speed_layout.addStretch()
-        speed_layout.addWidget(self.download_label)
-        
-        main_layout.addLayout(speed_layout)
-        
-        separator = QLabel("─" * 40)
-        separator.setStyleSheet("color: #3498db;")
-        separator.setAlignment(Qt.AlignCenter)
-        main_layout.addWidget(separator)
+        self.download_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        main_layout.addWidget(self.download_label)
         
         self.traffic_label = QLabel("今日已用 0.00 MB")
-        traffic_font = QFont("微软雅黑", 14)
+        traffic_font = QFont("微软雅黑", 16)
         self.traffic_label.setFont(traffic_font)
         self.traffic_label.setStyleSheet("color: #ffffff;")
         self.traffic_label.setAlignment(Qt.AlignCenter)
-        
         main_layout.addWidget(self.traffic_label)
         
         self.setMouseTracking(True)
@@ -425,16 +433,16 @@ class NetMonitorWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         
-        brush = QBrush(QColor(26, 26, 46, 230))
+        brush = QBrush(QColor("#0f172a"))
         painter.setBrush(brush)
         painter.setPen(Qt.NoPen)
         
         rect = self.rect().adjusted(1, 1, -1, -1)
-        painter.drawRoundedRect(rect, 12, 12)
+        painter.drawRoundedRect(rect, 8, 8)
         
-        pen = QPen(QColor(52, 152, 219, 80), 1)
+        pen = QPen(QColor("#00d4aa"), 1)
         painter.setPen(pen)
-        painter.drawRoundedRect(rect, 12, 12)
+        painter.drawRoundedRect(rect, 8, 8)
     
     def mousePressEvent(self, event):
         """鼠标按下事件"""
@@ -448,6 +456,9 @@ class NetMonitorWidget(QWidget):
         """鼠标移动事件"""
         if self.dragging:
             self.move(event.globalPos() - self.drag_position)
+            if self.detail_panel and self.detail_panel.isVisible():
+                panel_pos = self._get_detail_panel_position()
+                self.detail_panel.move(panel_pos)
             event.accept()
     
     def mouseReleaseEvent(self, event):
@@ -469,6 +480,18 @@ class NetMonitorWidget(QWidget):
         self.setWindowOpacity(self.normal_opacity)
         self.detail_timer.start(300)
     
+    def _get_detail_panel_position(self):
+        """获取详细面板的位置"""
+        panel_pos = self.pos()
+        panel_pos.setX(panel_pos.x() + self.width() + 20)
+        panel_pos.setY(panel_pos.y())
+        
+        screen = QApplication.primaryScreen().geometry()
+        if panel_pos.x() + 400 > screen.width():
+            panel_pos.setX(self.pos().x() - 420)
+        
+        return panel_pos
+    
     def _show_detail_panel(self):
         """显示详细面板"""
         if self.detail_panel is None:
@@ -477,14 +500,7 @@ class NetMonitorWidget(QWidget):
         processes = self.network_monitor.get_process_speeds()
         self.detail_panel.update_details(processes)
         
-        panel_pos = self.pos()
-        panel_pos.setX(panel_pos.x() + self.width() + 10)
-        panel_pos.setY(panel_pos.y())
-        
-        screen = QApplication.primaryScreen().geometry()
-        if panel_pos.x() + 400 > screen.width():
-            panel_pos.setX(self.pos().x() - 410)
-        
+        panel_pos = self._get_detail_panel_position()
         self.detail_panel.show_at(panel_pos)
     
     def _hide_detail_panel(self):
