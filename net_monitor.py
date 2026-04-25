@@ -6,7 +6,7 @@ import time
 import psutil
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QLabel, QVBoxLayout, QHBoxLayout,
-    QMenu, QAction
+    QMenu, QAction, QFrame
 )
 from PyQt5.QtCore import Qt, QTimer, QPoint, QSettings
 from PyQt5.QtGui import QFont, QColor, QPainter, QBrush, QPen
@@ -20,7 +20,7 @@ class ProcessNetworkTracker:
         self.last_time = time.time()
     
     def get_process_speeds(self):
-        """获取各进程的实时上传/下载速度"""
+        """获取各进程的实时上传/下载速度，按进程名合并"""
         current_time = time.time()
         time_delta = current_time - self.last_time
         
@@ -28,7 +28,7 @@ class ProcessNetworkTracker:
             time_delta = 1.0
         
         current_process_io = {}
-        process_speeds = []
+        process_speeds_by_name = {}
         
         for proc in psutil.process_iter(['pid', 'name']):
             try:
@@ -53,14 +53,17 @@ class ProcessNetworkTracker:
                     download_speed = (read_bytes - last_io['read_bytes']) / time_delta
                     upload_speed = (write_bytes - last_io['write_bytes']) / time_delta
                     
-                    if download_speed > 10 or upload_speed > 10:
-                        process_speeds.append({
-                            'pid': pid,
-                            'name': name,
-                            'upload_speed': upload_speed,
-                            'download_speed': download_speed,
-                            'total_speed': upload_speed + download_speed
-                        })
+                    if download_speed > 0 or upload_speed > 0:
+                        if name not in process_speeds_by_name:
+                            process_speeds_by_name[name] = {
+                                'name': name,
+                                'upload_speed': 0,
+                                'download_speed': 0,
+                                'total_speed': 0
+                            }
+                        process_speeds_by_name[name]['upload_speed'] += upload_speed
+                        process_speeds_by_name[name]['download_speed'] += download_speed
+                        process_speeds_by_name[name]['total_speed'] += upload_speed + download_speed
                         
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
@@ -68,8 +71,15 @@ class ProcessNetworkTracker:
         self.last_process_io = current_process_io
         self.last_time = current_time
         
-        process_speeds.sort(key=lambda x: x['total_speed'], reverse=True)
-        return process_speeds[:10]
+        process_speeds = list(process_speeds_by_name.values())
+        
+        filtered_speeds = []
+        for proc in process_speeds:
+            if proc['upload_speed'] > 1 or proc['download_speed'] > 1:
+                filtered_speeds.append(proc)
+        
+        filtered_speeds.sort(key=lambda x: x['total_speed'], reverse=True)
+        return filtered_speeds[:15]
 
 
 class NetworkMonitor:
@@ -130,14 +140,6 @@ class NetworkMonitor:
     def get_process_speeds(self):
         """获取各进程的实时网速"""
         return self.process_tracker.get_process_speeds()
-    
-    def get_connection_count(self):
-        """获取当前连接数"""
-        try:
-            connections = psutil.net_connections()
-            return len(connections)
-        except:
-            return 0
 
 
 class DetailPanel(QWidget):
@@ -147,44 +149,41 @@ class DetailPanel(QWidget):
         super().__init__(parent)
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(350, 400)
+        self.setFixedSize(400, 500)
         
         self._init_ui()
     
     def _init_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 15, 20, 15)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
         
-        # 连接数标题
-        self.connection_label = QLabel("当前连接数：0")
-        connection_font = QFont("微软雅黑", 12, QFont.Bold)
-        self.connection_label.setFont(connection_font)
-        self.connection_label.setStyleSheet("color: #ffffff;")
-        self.connection_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.connection_label)
+        title_label = QLabel("进程网速排行")
+        title_font = QFont("微软雅黑", 16, QFont.Bold)
+        title_label.setFont(title_font)
+        title_label.setStyleSheet("color: #ffffff;")
+        title_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title_label)
         
-        # 分隔线
-        separator = QLabel("─" * 45)
-        separator.setStyleSheet("color: #3498db;")
-        separator.setAlignment(Qt.AlignCenter)
-        layout.addWidget(separator)
+        separator1 = QLabel("─" * 50)
+        separator1.setStyleSheet("color: #3498db;")
+        separator1.setAlignment(Qt.AlignCenter)
+        layout.addWidget(separator1)
         
-        # 进程列表标题
         header_layout = QHBoxLayout()
         
         proc_title = QLabel("进程名")
-        proc_title.setFont(QFont("微软雅黑", 10, QFont.Bold))
-        proc_title.setStyleSheet("color: #ffffff;")
+        proc_title.setFont(QFont("微软雅黑", 12, QFont.Bold))
+        proc_title.setStyleSheet("color: #ffffff; text-decoration: underline;")
         
-        upload_title = QLabel("上传")
-        upload_title.setFont(QFont("微软雅黑", 10, QFont.Bold))
-        upload_title.setStyleSheet("color: #4ecca3;")
+        upload_title = QLabel("上传速度")
+        upload_title.setFont(QFont("微软雅黑", 12, QFont.Bold))
+        upload_title.setStyleSheet("color: #4ecca3; text-decoration: underline;")
         upload_title.setAlignment(Qt.AlignCenter)
         
-        download_title = QLabel("下载")
-        download_title.setFont(QFont("微软雅黑", 10, QFont.Bold))
-        download_title.setStyleSheet("color: #3498db;")
+        download_title = QLabel("下载速度")
+        download_title.setFont(QFont("微软雅黑", 12, QFont.Bold))
+        download_title.setStyleSheet("color: #3498db; text-decoration: underline;")
         download_title.setAlignment(Qt.AlignCenter)
         
         header_layout.addWidget(proc_title, 3)
@@ -193,23 +192,27 @@ class DetailPanel(QWidget):
         
         layout.addLayout(header_layout)
         
-        # 进程列表
+        separator2 = QLabel("─" * 50)
+        separator2.setStyleSheet("color: #404050;")
+        separator2.setAlignment(Qt.AlignCenter)
+        layout.addWidget(separator2)
+        
         self.process_widgets = []
-        for i in range(10):
+        for i in range(15):
             row_layout = QHBoxLayout()
             
             name_label = QLabel("--")
-            name_label.setFont(QFont("微软雅黑", 9))
+            name_label.setFont(QFont("微软雅黑", 11))
             name_label.setStyleSheet("color: #cccccc;")
-            name_label.setMaximumWidth(160)
+            name_label.setMaximumWidth(180)
             
             upload_label = QLabel("--")
-            upload_label.setFont(QFont("微软雅黑", 9))
+            upload_label.setFont(QFont("微软雅黑", 11))
             upload_label.setStyleSheet("color: #4ecca3;")
             upload_label.setAlignment(Qt.AlignCenter)
             
             download_label = QLabel("--")
-            download_label.setFont(QFont("微软雅黑", 9))
+            download_label.setFont(QFont("微软雅黑", 11))
             download_label.setStyleSheet("color: #3498db;")
             download_label.setAlignment(Qt.AlignCenter)
             
@@ -227,32 +230,30 @@ class DetailPanel(QWidget):
         
         layout.addStretch()
     
-    def _format_speed_simple(self, bytes_per_sec):
-        """简单格式化网速"""
+    def _format_speed(self, bytes_per_sec):
+        """格式化网速，保留两位小数"""
         if bytes_per_sec < 1024:
-            return f"{bytes_per_sec:.1f} B/s"
+            return f"{bytes_per_sec:.2f} B/s"
         elif bytes_per_sec < 1024 * 1024:
-            return f"{bytes_per_sec / 1024:.1f} KB/s"
+            return f"{bytes_per_sec / 1024:.2f} KB/s"
         else:
-            return f"{bytes_per_sec / (1024 * 1024):.1f} MB/s"
+            return f"{bytes_per_sec / (1024 * 1024):.2f} MB/s"
     
-    def update_details(self, connection_count, processes):
+    def update_details(self, processes):
         """更新详细信息"""
-        self.connection_label.setText(f"当前连接数：{connection_count}")
-        
         for i, widgets in enumerate(self.process_widgets):
             if i < len(processes):
                 proc = processes[i]
                 
                 name = proc['name']
-                if len(name) > 12:
-                    name = name[:10] + "..."
+                if len(name) > 14:
+                    name = name[:12] + "..."
                 widgets['name'].setText(name)
                 
-                upload_str = self._format_speed_simple(proc['upload_speed'])
+                upload_str = self._format_speed(proc['upload_speed'])
                 widgets['upload'].setText(f"▲{upload_str}")
                 
-                download_str = self._format_speed_simple(proc['download_speed'])
+                download_str = self._format_speed(proc['download_speed'])
                 widgets['download'].setText(f"▼{download_str}")
             else:
                 widgets['name'].setText("--")
@@ -269,16 +270,14 @@ class DetailPanel(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         
-        # 背景色 #1a1a2e，透明度 85%
-        brush = QBrush(QColor(26, 26, 46, 217))
+        brush = QBrush(QColor(26, 26, 46, 230))
         painter.setBrush(brush)
         painter.setPen(Qt.NoPen)
         
         rect = self.rect().adjusted(1, 1, -1, -1)
         painter.drawRoundedRect(rect, 12, 12)
         
-        # 边框
-        pen = QPen(QColor(52, 152, 219, 100), 1)
+        pen = QPen(QColor(52, 152, 219, 150), 1)
         painter.setPen(pen)
         painter.drawRoundedRect(rect, 12, 12)
 
@@ -290,14 +289,14 @@ class NetMonitorWidget(QWidget):
         super().__init__()
         
         self.settings = QSettings("NetMonitor", "NetMonitor")
-        self.opacity = self.settings.value("opacity", 0.85, type=float)
+        self.opacity = self.settings.value("opacity", 1.0, type=float)
         self.auto_start = self.settings.value("auto_start", False, type=bool)
         
         self.network_monitor = NetworkMonitor()
         
         self.dragging = False
         self.drag_position = QPoint()
-        self.normal_opacity = self.opacity
+        self.normal_opacity = 1.0
         
         self.detail_panel = None
         self.detail_timer = QTimer(self)
@@ -311,65 +310,40 @@ class NetMonitorWidget(QWidget):
     
     def _init_ui(self):
         """初始化UI"""
-        self.setFixedSize(280, 120)
+        self.setFixedSize(320, 140)
         self.setAttribute(Qt.WA_TranslucentBackground)
         
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(15, 12, 15, 12)
-        main_layout.setSpacing(8)
+        main_layout.setContentsMargins(15, 15, 15, 15)
+        main_layout.setSpacing(10)
         
-        # 速度显示区域
         speed_layout = QHBoxLayout()
         
-        # 左侧：上传速度
-        upload_layout = QVBoxLayout()
-        
-        upload_title = QLabel("上传")
-        upload_title.setFont(QFont("微软雅黑", 10))
-        upload_title.setStyleSheet("color: #cccccc;")
-        upload_title.setAlignment(Qt.AlignLeft)
-        
-        self.upload_label = QLabel("▲ 0.00 KB/s")
-        upload_font = QFont("微软雅黑", 16, QFont.Bold)
+        self.upload_label = QLabel("▲ 上传  0.00 KB/s")
+        upload_font = QFont("微软雅黑", 14)
         self.upload_label.setFont(upload_font)
         self.upload_label.setStyleSheet("color: #4ecca3;")
-        self.upload_label.setAlignment(Qt.AlignLeft)
+        self.upload_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         
-        upload_layout.addWidget(upload_title)
-        upload_layout.addWidget(self.upload_label)
-        
-        # 右侧：下载速度
-        download_layout = QVBoxLayout()
-        
-        download_title = QLabel("下载")
-        download_title.setFont(QFont("微软雅黑", 10))
-        download_title.setStyleSheet("color: #cccccc;")
-        download_title.setAlignment(Qt.AlignRight)
-        
-        self.download_label = QLabel("▼ 0.00 KB/s")
-        download_font = QFont("微软雅黑", 16, QFont.Bold)
+        self.download_label = QLabel("▼ 下载  0.00 KB/s")
+        download_font = QFont("微软雅黑", 14)
         self.download_label.setFont(download_font)
         self.download_label.setStyleSheet("color: #3498db;")
-        self.download_label.setAlignment(Qt.AlignRight)
+        self.download_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         
-        download_layout.addWidget(download_title)
-        download_layout.addWidget(self.download_label)
-        
-        speed_layout.addLayout(upload_layout)
+        speed_layout.addWidget(self.upload_label)
         speed_layout.addStretch()
-        speed_layout.addLayout(download_layout)
+        speed_layout.addWidget(self.download_label)
         
         main_layout.addLayout(speed_layout)
         
-        # 分隔线
-        separator = QLabel("─" * 35)
+        separator = QLabel("─" * 40)
         separator.setStyleSheet("color: #3498db;")
         separator.setAlignment(Qt.AlignCenter)
         main_layout.addWidget(separator)
         
-        # 今日流量
         self.traffic_label = QLabel("今日已用 0.00 MB")
-        traffic_font = QFont("微软雅黑", 12)
+        traffic_font = QFont("微软雅黑", 14)
         self.traffic_label.setFont(traffic_font)
         self.traffic_label.setStyleSheet("color: #ffffff;")
         self.traffic_label.setAlignment(Qt.AlignCenter)
@@ -396,7 +370,7 @@ class NetMonitorWidget(QWidget):
         self.timer.start(1000)
     
     def _format_speed(self, bytes_per_sec):
-        """格式化网速"""
+        """格式化网速，保留两位小数"""
         if bytes_per_sec < 1024:
             return f"{bytes_per_sec:.2f} B/s"
         elif bytes_per_sec < 1024 * 1024:
@@ -419,10 +393,10 @@ class NetMonitorWidget(QWidget):
         total_traffic = self.network_monitor.get_total_traffic()
         
         upload_str = self._format_speed(upload_speed)
-        self.upload_label.setText(f"▲ {upload_str}")
+        self.upload_label.setText(f"▲ 上传  {upload_str}")
         
         download_str = self._format_speed(download_speed)
-        self.download_label.setText(f"▼ {download_str}")
+        self.download_label.setText(f"▼ 下载  {download_str}")
         
         traffic_str, is_over_1gb = self._format_traffic(total_traffic)
         self.traffic_label.setText(f"今日已用 {traffic_str}")
@@ -434,8 +408,7 @@ class NetMonitorWidget(QWidget):
         
         if self.detail_panel and self.detail_panel.isVisible():
             processes = self.network_monitor.get_process_speeds()
-            connection_count = self.network_monitor.get_connection_count()
-            self.detail_panel.update_details(connection_count, processes)
+            self.detail_panel.update_details(processes)
     
     def _save_position(self):
         """保存窗口位置"""
@@ -452,7 +425,6 @@ class NetMonitorWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         
-        # 背景色 #1a1a2e
         brush = QBrush(QColor(26, 26, 46, 230))
         painter.setBrush(brush)
         painter.setPen(Qt.NoPen)
@@ -460,7 +432,6 @@ class NetMonitorWidget(QWidget):
         rect = self.rect().adjusted(1, 1, -1, -1)
         painter.drawRoundedRect(rect, 12, 12)
         
-        # 边框
         pen = QPen(QColor(52, 152, 219, 80), 1)
         painter.setPen(pen)
         painter.drawRoundedRect(rect, 12, 12)
@@ -470,7 +441,7 @@ class NetMonitorWidget(QWidget):
         if event.button() == Qt.LeftButton:
             self.dragging = True
             self.drag_position = event.globalPos() - self.frameGeometry().topLeft()
-            self.setWindowOpacity(self.normal_opacity * 0.5)
+            self.setWindowOpacity(0.7)
             event.accept()
     
     def mouseMoveEvent(self, event):
@@ -504,17 +475,15 @@ class NetMonitorWidget(QWidget):
             self.detail_panel = DetailPanel()
         
         processes = self.network_monitor.get_process_speeds()
-        connection_count = self.network_monitor.get_connection_count()
-        
-        self.detail_panel.update_details(connection_count, processes)
+        self.detail_panel.update_details(processes)
         
         panel_pos = self.pos()
         panel_pos.setX(panel_pos.x() + self.width() + 10)
         panel_pos.setY(panel_pos.y())
         
         screen = QApplication.primaryScreen().geometry()
-        if panel_pos.x() + 350 > screen.width():
-            panel_pos.setX(self.pos().x() - 360)
+        if panel_pos.x() + 400 > screen.width():
+            panel_pos.setX(self.pos().x() - 410)
         
         self.detail_panel.show_at(panel_pos)
     
@@ -578,8 +547,8 @@ class NetMonitorWidget(QWidget):
             }
         """)
         
-        opacity_values = [0.5, 0.75, 1.0]
-        opacity_labels = ["50%", "75%", "100%"]
+        opacity_values = [0.3, 0.6, 1.0]
+        opacity_labels = ["30%", "60%", "100%"]
         
         for val, label in zip(opacity_values, opacity_labels):
             action = QAction(label, self)
